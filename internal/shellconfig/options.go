@@ -247,7 +247,8 @@ var optionSpecs = map[string]optionSpec{
 	"pinentry-integrated": {jsonKey: "pinentry_integrated", kind: optBool},
 	"lazy-mcp":            {jsonKey: "lazy_mcp", kind: optBool},
 
-	"cache-warming": {jsonKey: "cache_warming", kind: optBool},
+	"cache-warming":          {jsonKey: "cache_warming", kind: optBool},
+	"algorithmic-compaction": {jsonKey: "algorithmic_compaction", kind: optBool},
 
 	// Boolean fields exposed positively but stored as their negation.
 	"metrics":              {jsonKey: "disable_metrics", kind: optBool, inverted: true},
