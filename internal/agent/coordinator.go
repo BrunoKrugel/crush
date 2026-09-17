@@ -49,6 +49,7 @@ import (
 	"github.com/charmbracelet/crush/internal/question"
 	"github.com/charmbracelet/crush/internal/session"
 	"github.com/charmbracelet/crush/internal/skills"
+	"github.com/charmbracelet/crush/internal/utils"
 	"golang.org/x/sync/errgroup"
 	"golang.org/x/sync/singleflight"
 
@@ -120,6 +121,26 @@ func servingProvider(providerCfg config.ProviderConfig, model catwalk.Model) str
 		// handled by the caller through IsKnownCustomProvider.
 		return string(providerCfg.Type)
 	}
+}
+
+// isOpenCodeProvider reports whether providerID is an OpenCode backend
+// (Go or Zen) whose WAF strictly validates routing headers.
+func isOpenCodeProvider(providerID string) bool {
+	return providerID == string(catwalk.InferenceProviderOpenCodeGo) ||
+		providerID == string(catwalk.InferenceProviderOpenCodeZen)
+}
+
+// wrapOpenCodeHTTPClient installs per-request OpenCode WAF header injection
+// (User-Agent, x-opencode-client/project/session/request) on client. A nil
+// client yields a fresh one; a non-nil client (e.g. the debug logger) keeps
+// its behavior with injection applied outermost so logged requests show the
+// final headers.
+func wrapOpenCodeHTTPClient(client *http.Client) *http.Client {
+	if client == nil {
+		return &http.Client{Transport: utils.NewOpenCodeTransport(nil)}
+	}
+	client.Transport = utils.NewOpenCodeTransport(client.Transport)
+	return client
 }
 
 type Coordinator interface {
@@ -539,6 +560,10 @@ func (c *coordinator) run(ctx context.Context, accept *AcceptedRun, report *mess
 	runID := RunIDFromContext(ctx)
 	channel := ChannelFromContext(ctx)
 	c.syncSessionChannel(ctx, sessionID, channel)
+	// Tag the run context with the Crush conversation ID so the OpenCode
+	// HTTP transport resolves a stable per-conversation x-opencode-session
+	// (KV-cache affinity) while minting a fresh x-opencode-request per call.
+	ctx = utils.WithCrushSessionID(ctx, sessionID)
 	run := func() (*fantasy.AgentResult, error) {
 		return agent.Run(ctx, SessionAgentCall{
 			SessionID:         sessionID,
@@ -1468,6 +1493,12 @@ func (c *coordinator) buildAnthropicProvider(baseURL, apiKey string, headers map
 		}
 		httpClient.Transport = stripAPIKeyTransport{base: httpClient.Transport}
 	}
+	if isOpenCodeProvider(providerID) {
+		// OpenCode Anthropic-messages models (MiniMax/Qwen on Zen/Go):
+		// per-request WAF headers via transport since static provider
+		// headers cannot express a fresh ID per LLM call.
+		httpClient = wrapOpenCodeHTTPClient(httpClient)
+	}
 	if httpClient != nil {
 		opts = append(opts, anthropic.WithHTTPClient(httpClient))
 	}
@@ -1607,6 +1638,12 @@ func (c *coordinator) buildOpenaiCompatProvider(baseURL, apiKey string, headers 
 	}
 	if httpClient == nil && c.cfg.Config().Options.Debug {
 		httpClient = log.NewHTTPClient()
+	}
+	if isOpenCodeProvider(providerID) {
+		// Per-request WAF headers (fresh x-opencode-request per LLM call,
+		// stable x-opencode-session per conversation) via transport since
+		// static provider headers cannot express per-call IDs.
+		httpClient = wrapOpenCodeHTTPClient(httpClient)
 	}
 	if httpClient != nil {
 		opts = append(opts, openaicompat.WithHTTPClient(httpClient))
@@ -1748,6 +1785,26 @@ func (c *coordinator) buildProvider(providerCfg config.ProviderConfig, model con
 	headers := maps.Clone(providerCfg.ExtraHeaders)
 	if headers == nil {
 		headers = make(map[string]string)
+	}
+
+	// OpenCode WAF routing headers. The vendor strictly validates presence,
+	// format, and behavior; missing/malformed values yield 403 Forbidden.
+	// Static values go here; per-request session/request IDs are injected
+	// by the OpenCode HTTP transport (see wrapOpenCodeHTTPClient), which
+	// also enforces the exact User-Agent/client fingerprint at the HTTP
+	// layer where SDK defaults cannot clobber it. Explicit user overrides
+	// via extra_headers are respected (session/request fall through to the
+	// transport: session kept when set, request always regenerated).
+	if isOpenCodeProvider(providerCfg.ID) {
+		if _, ok := headers["User-Agent"]; !ok {
+			headers["User-Agent"] = utils.OpenCodeUserAgent
+		}
+		if _, ok := headers["x-opencode-client"]; !ok {
+			headers["x-opencode-client"] = utils.OpenCodeClient
+		}
+		if _, ok := headers["x-opencode-project"]; !ok {
+			headers["x-opencode-project"] = utils.GetProjectID()
+		}
 	}
 
 	// handle special headers for anthropic
@@ -1963,6 +2020,7 @@ func (c *coordinator) QueuedPromptsList(sessionID string) []string {
 }
 
 func (c *coordinator) Summarize(ctx context.Context, sessionID string) error {
+	ctx = utils.WithCrushSessionID(ctx, sessionID)
 	agent := c.currentAgent()
 	model, err := c.modelForSession(ctx, sessionID)
 	if err != nil {
@@ -1986,6 +2044,7 @@ func (c *coordinator) Summarize(ctx context.Context, sessionID string) error {
 
 // GenerateTitle generates a session title using the current agent.
 func (c *coordinator) GenerateTitle(ctx context.Context, sessionID, prompt string) {
+	ctx = utils.WithCrushSessionID(ctx, sessionID)
 	agent := c.currentAgent()
 	if agent == nil {
 		return
