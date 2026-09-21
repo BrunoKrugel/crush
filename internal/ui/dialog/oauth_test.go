@@ -29,6 +29,12 @@ func (p testOAuthProvider) supportsCodeEntry() bool { return p.codeEntry }
 
 func (p testOAuthProvider) submitCode(string) tea.Cmd { return nil }
 
+func (p testOAuthProvider) completed(*OAuth) Action { return nil }
+
+func (p testOAuthProvider) persist(*OAuth) tea.Cmd { return nil }
+
+func (p testOAuthProvider) savingMessage() string { return " Fetching models..." }
+
 const testOAuthURL = "https://accounts.x.ai/oauth2/authorize?client-id=abc-def-ghi&redirect-uri=http%3A%2F%2F127.0.0.1%3A5678&state=xyz-123"
 
 func newTestOAuth(codeEntry bool) *OAuth {
