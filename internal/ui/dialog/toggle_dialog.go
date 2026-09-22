@@ -26,6 +26,12 @@ type toggleSource interface {
 	toggleAt(i int, scope MCPToggleScope) Action
 }
 
+// lazyToggler is an optional toggleSource capability: pinning or
+// unpinning one row's tools in the model context.
+type lazyToggler interface {
+	toggleLazyAt(i int) Action
+}
+
 // toggleDialog is a scrolling list of on/off rows with a Local/Global scope switch.
 type toggleDialog struct {
 	toggleWindow
@@ -37,12 +43,13 @@ type toggleDialog struct {
 	scope    MCPToggleScope
 	help     help.Model
 	keyMap   struct {
-		UpDown key.Binding
-		Up     key.Binding
-		Down   key.Binding
-		Toggle key.Binding
-		Scope  key.Binding
-		Close  key.Binding
+		UpDown     key.Binding
+		Up         key.Binding
+		Down       key.Binding
+		Toggle     key.Binding
+		ToggleLazy key.Binding
+		Scope      key.Binding
+		Close      key.Binding
 	}
 }
 
@@ -70,6 +77,13 @@ func (d *toggleDialog) init(com *common.Common, src toggleSource, title, emptyMs
 		key.WithKeys("enter", " ", "space"),
 		key.WithHelp("enter", "toggle"),
 	)
+	d.keyMap.ToggleLazy = key.NewBinding(
+		key.WithKeys("l"),
+		key.WithHelp("l", "lazy"),
+	)
+	if _, ok := d.src.(lazyToggler); !ok {
+		d.keyMap.ToggleLazy.SetEnabled(false)
+	}
 	d.keyMap.Scope = key.NewBinding(
 		key.WithKeys("tab"),
 		key.WithHelp("tab", "switch scope"),
@@ -81,6 +95,8 @@ func (d *toggleDialog) init(com *common.Common, src toggleSource, title, emptyMs
 // syncKeys disables the row keys while there are no rows.
 func (d *toggleDialog) syncKeys() {
 	hasRows := len(d.src.toggleRows(d.scope)) > 0
+	_, lazyOK := d.src.(lazyToggler)
+	d.keyMap.ToggleLazy.SetEnabled(hasRows && lazyOK)
 	d.keyMap.Toggle.SetEnabled(hasRows)
 	d.keyMap.UpDown.SetEnabled(hasRows)
 	d.keyMap.Scope.SetEnabled(hasRows)
@@ -114,6 +130,12 @@ func (d *toggleDialog) HandleMsg(msg tea.Msg) Action {
 			return nil
 		}
 		return d.src.toggleAt(d.cursor, d.scope)
+	case key.Matches(msgKey, d.keyMap.ToggleLazy):
+		lt, ok := d.src.(lazyToggler)
+		if !ok || d.cursor < 0 || d.cursor >= count {
+			return nil
+		}
+		return lt.toggleLazyAt(d.cursor)
 	case key.Matches(msgKey, d.keyMap.Close):
 		return ActionClose{}
 	}
@@ -203,5 +225,5 @@ func (d *toggleDialog) FullHelp() [][]key.Binding {
 
 // ShortHelp implements help.KeyMap.
 func (d *toggleDialog) ShortHelp() []key.Binding {
-	return dialogHelp(d.keyMap.Toggle, d.keyMap.Close, d.keyMap.UpDown, d.keyMap.Scope)
+	return dialogHelp(d.keyMap.Toggle, d.keyMap.Close, d.keyMap.UpDown, d.keyMap.Scope, d.keyMap.ToggleLazy)
 }

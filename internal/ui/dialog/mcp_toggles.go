@@ -27,6 +27,21 @@ type MCPToggleItem struct {
 	EnabledOverride bool
 	// Status is the human-readable connection status.
 	Status string
+	// Lazy is the effective lazy state: the server's tool schemas stay out
+	// of the model context until mcp_search loads them.
+	Lazy bool
+}
+
+// lazyLabel names the lazy state for the row. A disabled server has no tools
+// to hide, so it carries no label at all.
+func (i MCPToggleItem) lazyLabel() string {
+	if i.localDisabled() {
+		return ""
+	}
+	if i.Lazy {
+		return "lazy"
+	}
+	return "pinned"
 }
 
 // localDisabled returns the effective local state: a config-disabled
@@ -43,6 +58,14 @@ type ActionToggleMCP struct {
 	Name     string
 	Disabled bool
 	Global   bool
+}
+
+// ActionToggleMCPLazy is sent when the user pins or unpins one server's
+// tools. Lazy is the new state, which the dialog has already applied to its
+// row. This writes the config and never reconnects the server.
+type ActionToggleMCPLazy struct {
+	Name string
+	Lazy bool
 }
 
 // MCPToggleScope selects which store a toggle affects.
@@ -64,7 +87,8 @@ func (s MCPToggleScope) String() string {
 }
 
 // MCPToggles lets the user enable and disable MCP servers, either for
-// the current repository (Local, the default) or in the config (Global).
+// the current repository (Local, the default) or in the config (Global),
+// and pin or unpin individual servers' tools in the model context.
 type MCPToggles struct {
 	toggleDialog
 	items []MCPToggleItem
@@ -94,6 +118,9 @@ func (m *MCPToggles) toggleRows(scope MCPToggleScope) []toggleRow {
 	rows := make([]toggleRow, len(m.items))
 	for i, item := range m.items {
 		status := m.itemStatus(item)
+		if label := item.lazyLabel(); label != "" {
+			status += " · " + label
+		}
 		// The dot mirrors the sidebar's status icons.
 		rows[i] = toggleRow{
 			mark:        statusDot(t, status).Render(),
@@ -189,6 +216,29 @@ func (m *MCPToggles) SetItemStatus(name, status string) {
 	for i, item := range m.items {
 		if item.Name == name {
 			m.items[i].Status = status
+			return
+		}
+	}
+}
+
+// toggleLazyAt flips one server's lazy state and reports it, so the
+// caller persists the pin without reconnecting anything.
+func (m *MCPToggles) toggleLazyAt(i int) Action {
+	if i < 0 || i >= len(m.items) {
+		return nil
+	}
+	item := m.items[i]
+	newLazy := !item.Lazy
+	m.items[i].Lazy = newLazy
+	return ActionToggleMCPLazy{Name: item.Name, Lazy: newLazy}
+}
+
+// SetItemLazy refreshes one item's lazy state without disturbing anything
+// else, so an open dialog reflects a config reload or a global flip.
+func (m *MCPToggles) SetItemLazy(name string, lazy bool) {
+	for i, item := range m.items {
+		if item.Name == name {
+			m.items[i].Lazy = lazy
 			return
 		}
 	}
