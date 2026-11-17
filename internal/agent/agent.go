@@ -679,6 +679,8 @@ func (a *sessionAgent) persistCanceledTurn(ctx context.Context, call SessionAgen
 		}
 	}
 	largeModel := call.Model
+	// A compaction continuation re-queues this call; keep it on this model.
+	call.Model = largeModel
 	assistant, err := a.messages.Create(writeCtx, call.SessionID, message.CreateMessageParams{
 		Role:      message.Assistant,
 		Parts:     []message.ContentPart{},

@@ -2702,10 +2702,11 @@ func (m *UI) handleDialogAction(action dialog.Action) tea.Cmd {
 		}
 		m.dialog.CloseDialog(dialog.CommandsID)
 	case dialog.ActionToggleThinking:
+		note := m.nextMessageNote()
 		cmds = append(cmds, m.updateCoderModel(func(model *config.SelectedModel) string {
 			model.Think = !model.Think
 			if model.Think {
-				return "Thinking mode enabled"
+				return "Thinking mode enabled" + note
 			}
 			return "Thinking mode disabled"
 		}))
@@ -2971,9 +2972,10 @@ func (m *UI) handleDialogAction(action dialog.Action) tea.Cmd {
 			cmds = append(cmds, cmd)
 		}
 	case dialog.ActionSelectReasoningEffort:
+		note := m.nextMessageNote()
 		cmds = append(cmds, m.updateCoderModel(func(model *config.SelectedModel) string {
 			model.ReasoningEffort = msg.Effort
-			return "Reasoning effort set to " + msg.Effort
+			return "Reasoning effort set to " + msg.Effort + note
 		}))
 		m.dialog.CloseDialog(dialog.ReasoningID)
 	case dialog.ActionPermissionResponse:
