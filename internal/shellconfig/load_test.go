@@ -456,7 +456,7 @@ func TestLoadShellConfig_UnknownFlagDropsLine(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	script := "option notifications bell\nmcp add myserver --oauth-client-id-metadata https://example.com\noption notifications osc"
+	script := "option notifications bell\nmcp add myserver --fork-only-flag https://example.com\noption notifications osc"
 	path := filepath.Join(dir, "crushrc")
 
 	jsonBytes, err := LoadShellConfig(t.Context(), path, []byte(script))
