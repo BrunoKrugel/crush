@@ -126,8 +126,7 @@ func servingProvider(providerCfg config.ProviderConfig, model catwalk.Model) str
 // isOpenCodeProvider reports whether providerID is an OpenCode backend
 // (Go or Zen) whose WAF strictly validates routing headers.
 func isOpenCodeProvider(providerID string) bool {
-	return providerID == string(catwalk.InferenceProviderOpenCodeGo) ||
-		providerID == string(catwalk.InferenceProviderOpenCodeZen)
+	return providerID == string(catwalk.InferenceProviderOpenCodeZen)
 }
 
 // wrapOpenCodeHTTPClient installs per-request OpenCode WAF header injection
