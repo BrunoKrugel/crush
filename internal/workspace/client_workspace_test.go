@@ -213,8 +213,13 @@ func TestClientWorkspace_PermissionGrantMapping(t *testing.T) {
 			require.Equal(t, "tool", got.Permission.ToolName)
 			require.Equal(t, "act", got.Permission.Action)
 			require.Equal(t, "/tmp/p", got.Permission.Path)
-			// Older servers reject an MCP tool's string params.
-			require.Nil(t, got.Permission.Params)
+			// Older servers reject an MCP tool's string params, so only
+			// the always-allow grant carries them.
+			if tc.want == proto.PermissionAlwaysAllow {
+				require.JSONEq(t, `{"repo":"charmbracelet/crush"}`, got.Permission.Params.(string))
+			} else {
+				require.Nil(t, got.Permission.Params)
+			}
 		})
 	}
 }

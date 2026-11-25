@@ -37,7 +37,7 @@ func TestAlgorithmicSummarizeCapturesPrismModel(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	require.NoError(t, agent.Summarize(ctx, sess.ID, fantasy.ProviderOptions{}, nil))
+	require.NoError(t, agent.Summarize(ctx, sess.ID, agent.(*sessionAgent).models().Large, fantasy.ProviderOptions{}, nil))
 
 	updated, err := env.sessions.Get(ctx, sess.ID)
 	require.NoError(t, err)
