@@ -183,13 +183,16 @@ func (m *MCPToggles) toggleRows(scope MCPToggleScope) []toggleRow {
 	t := m.com.Styles
 	rows := make([]toggleRow, len(m.items))
 	for i, item := range m.items {
-		status := m.itemStatus(item)
+		// The dot mirrors the sidebar's status icons and keys off the
+		// raw status, so the appended setting label cannot turn a
+		// connected server's green dot gray.
+		base := m.itemStatus(item)
+		status := base
 		if label := item.settingLabel(m.scope); label != "" {
 			status += " · " + label
 		}
-		// The dot mirrors the sidebar's status icons.
 		rows[i] = toggleRow{
-			mark:        statusDot(t, status).Render(),
+			mark:        statusDot(t, base).Render(),
 			plainMark:   "●",
 			name:        item.Name,
 			status:      status,
