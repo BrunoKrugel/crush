@@ -106,7 +106,7 @@ model add shared/m1 --name M1`),
 
 // TestPluginFailureFailsLoad keeps the trust model: a plugin is Bash, and a
 // broken one is a load error rather than a silently missing provider.
-func TestPluginFailureFailsLoad(t *testing.T) {
+func TestPluginFailureDropsBrokenLine(t *testing.T) {
 	isolated := t.TempDir()
 	t.Setenv("HOME", isolated)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(isolated, ".config"))
@@ -118,9 +118,10 @@ func TestPluginFailureFailsLoad(t *testing.T) {
 	dataDir := t.TempDir()
 	writePlugin(t, workDir, "broken.sh", `provider add broken --oauth-flwo device`)
 
-	_, err := config.Load(t.Context(), workDir, dataDir, false)
-	require.Error(t, err, "a plugin with a bad flag must fail the load")
-	require.Contains(t, err.Error(), "unknown flag")
+	store, err := config.Load(t.Context(), workDir, dataDir, false)
+	require.NoError(t, err, "a plugin with an unknown flag must not fail the load")
+	_, ok := store.Config().Providers.Get("broken")
+	require.False(t, ok, "the broken provider line must be dropped")
 }
 
 // TestIncompleteOAuthProviderIsSkipped makes sure a provider whose OAuth

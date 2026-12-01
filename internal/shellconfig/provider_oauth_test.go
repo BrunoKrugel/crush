@@ -79,11 +79,12 @@ provider add example --oauth-scope write`)
 func TestProviderOAuthFlowValidation(t *testing.T) {
 	t.Parallel()
 
-	err := loadScriptErr(t, `provider add example --oauth-flwo device`)
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "unknown flag")
+	// A misspelled flag is tolerated: the line is dropped with a
+	// warning so a config written by a newer build still loads.
+	result := loadScript(t, `provider add example --oauth-flwo device`)
+	require.Empty(t, result["providers"])
 
-	err = loadScriptErr(t, `provider add example --oauth-flow carrier-pigeon`)
+	err := loadScriptErr(t, `provider add example --oauth-flow carrier-pigeon`)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "--oauth-flow must be one of: auto, browser, device")
 }

@@ -1,19 +1,10 @@
 package shellconfig
 
 import (
-	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 )
-
-// loadScriptErr runs a crushrc script expecting it to fail.
-func loadScriptErr(t *testing.T, script string) error {
-	t.Helper()
-	path := filepath.Join(t.TempDir(), "crushrc")
-	_, err := LoadShellConfig(t.Context(), path, []byte(script))
-	return err
-}
 
 // honchoSection returns the honcho block from a loaded script.
 func honchoSection(t *testing.T, script string) map[string]any {
