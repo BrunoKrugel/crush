@@ -61,10 +61,11 @@ var (
 type Action any
 
 // Activates reports whether a click that returned action acted on
-// something.
+// something. A bare ActionCmd only carries a report command, so it does
+// not stop a repeated identical click from acting.
 func Activates(action Action) bool {
 	switch action.(type) {
-	case nil:
+	case nil, ActionCmd:
 		return false
 	}
 	return true

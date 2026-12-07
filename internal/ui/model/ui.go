@@ -1024,8 +1024,9 @@ func (m *UI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		msg = paste
 	}
 	if click, ok := msg.(tea.MouseClickMsg); ok {
-		// We only use the left button for now.
-		if click.Button != tea.MouseLeft {
+		// We only use the left button outside dialogs; the mode menu
+		// takes a right-click as "make this the default".
+		if click.Button != tea.MouseLeft && !m.dialog.HasDialogs() {
 			return m, nil
 		}
 		// A habitual double-click sends its second click right after the
@@ -1055,6 +1056,11 @@ func (m *UI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.dialog.Update(msg)
 			return m, nil
 		case tea.MouseReleaseMsg:
+			// A release ending a drag over the mode menu picks it;
+			// other dialogs only see the release as a plain update.
+			if m.frontModeMenu() != nil {
+				return m, m.handleDialogMsg(msg)
+			}
 			m.releasePointerBeneathDialog()
 			m.dialog.Update(msg)
 			return m, nil
@@ -1469,6 +1475,9 @@ func (m *UI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case tea.KeyboardEnhancementsMsg:
 		m.keyenh = msg
+		if menu, ok := m.dialog.Dialog(dialog.ModeMenuID).(*dialog.ModeMenu); ok {
+			menu.SetKeyPositions(msg.SupportsKeyDisambiguation())
+		}
 		if msg.SupportsKeyDisambiguation() {
 			m.keyMap.Models.SetHelp("ctrl+m", "models")
 			m.keyMap.Editor.Newline.SetHelp("shift+enter", "newline")
@@ -1485,6 +1494,13 @@ func (m *UI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Clicks in the textarea move the cursor, which re-checks its @word.
 		if m.completionsOpen && !image.Pt(msg.X, msg.Y).In(m.textareaArea()) {
 			m.closeCompletions()
+		}
+
+		// The mode badge opens the mode menu. The press is kept so that
+		// dragging onto a mode and releasing picks it.
+		if msg.Button == tea.MouseLeft && m.status.ModeBadgeContains(msg.X, msg.Y) {
+			m.openModeMenu(true)
+			return m, tea.Batch(cmds...)
 		}
 
 		// Route clicks to inline editors that support mouse interaction.
@@ -2647,6 +2663,14 @@ func (m *UI) handleDialogAction(action dialog.Action) tea.Cmd {
 				}
 			})
 		}
+	case dialog.ActionSelectMode:
+		m.dialog.CloseDialog(dialog.ModeMenuID)
+		if cmd := m.selectMode(msg.Mode); cmd != nil {
+			cmds = append(cmds, cmd)
+		}
+	case dialog.ActionSetDefaultMode:
+		// The menu stays open so the default tag can be seen moving.
+		cmds = append(cmds, m.setDefaultMode(msg.Mode))
 	case dialog.ActionSelectNotificationStyle:
 		cfg := m.com.Config()
 		if cfg != nil && cfg.Options != nil {
@@ -3598,6 +3622,9 @@ func (m *UI) handleKeyPressMsg(msg tea.KeyPressMsg) tea.Cmd {
 				cmds = append(cmds, util.ReportInfo("Yolo mode disabled"))
 			}
 			return true
+		case key.Matches(msg, m.keyMap.ModeMenu) && m.modeMenuAvailable():
+			m.openModeMenu(false)
+			return true
 		}
 		return false
 	}
@@ -3608,6 +3635,10 @@ func (m *UI) handleKeyPressMsg(msg tea.KeyPressMsg) tea.Cmd {
 			cmds = append(cmds, cmd)
 		}
 
+		return tea.Batch(cmds...)
+	}
+
+	if m.handleModeMenuKey(msg) {
 		return tea.Batch(cmds...)
 	}
 
@@ -4151,6 +4182,7 @@ func (m *UI) drawBackdrop(scr uv.Screen, area uv.Rectangle) *tea.Cursor {
 	// Add status and help layer
 	m.status.SetHideHelp(isOnboarding)
 	m.status.SetMode(m.mode, m.permModeCached())
+	m.status.SetModeMenu(m.modeMenuAvailable(), m.dialog.ContainsDialog(dialog.ModeMenuID))
 	m.status.Draw(scr, layout.status)
 
 	// Draw completions popup if open
@@ -4254,6 +4286,17 @@ func (m *UI) View() tea.View {
 	v.MouseMode = mouseMode(m.mouseEnabled, m.activeInline != nil || m.dialog.HandlesHover())
 	v.ReportFocus = m.caps.ReportFocusEvents
 	v.WindowTitle = "crush " + home.Short(m.com.Workspace.WorkingDir())
+	// The mode menu reads its number keys by where they sit, so it works on
+	// any keyboard layout. Terminals that support it report that only while
+	// asked, and only for keys sent as escape codes, so the menu asks for
+	// every key that way while it is open.
+	if m.frontModeMenu() != nil {
+		v.KeyboardEnhancements = tea.KeyboardEnhancements{
+			ReportAlternateKeys:        true,
+			ReportAllKeysAsEscapeCodes: true,
+			ReportAssociatedText:       true,
+		}
+	}
 
 	key, cacheable := m.currentFrameKey()
 	if cacheable {
@@ -4295,6 +4338,12 @@ func (m *UI) applyTerminalStatus(v *tea.View) {
 
 // ShortHelp implements [help.KeyMap].
 func (m *UI) ShortHelp() []key.Binding {
+	// The mode menu has no help line of its own: the status bar under it
+	// shows its keys.
+	if menu := m.frontModeMenu(); menu != nil {
+		return menu.ShortHelp()
+	}
+
 	var binds []key.Binding
 	k := &m.keyMap
 
@@ -4399,6 +4448,10 @@ func (m *UI) ShortHelp() []key.Binding {
 
 // FullHelp implements [help.KeyMap].
 func (m *UI) FullHelp() [][]key.Binding {
+	if menu := m.frontModeMenu(); menu != nil {
+		return menu.FullHelp()
+	}
+
 	// When an inline editor is active, show its help.
 	if m.activeInline != nil {
 		if m.focus == uiFocusEditor {
@@ -4459,6 +4512,7 @@ func (m *UI) FullHelp() [][]key.Binding {
 			mainBinds,
 			tab,
 			k.ShiftTab,
+			k.ModeMenu,
 			commands,
 			k.Models,
 			k.Sessions,
@@ -4545,6 +4599,7 @@ func (m *UI) FullHelp() [][]key.Binding {
 				binds,
 				[]key.Binding{
 					k.ShiftTab,
+					k.ModeMenu,
 					commands,
 					k.Models,
 					k.Sessions,
@@ -4672,6 +4727,13 @@ func (m *UI) updateLayoutAndSize() {
 	if m.textarea.Height() != prevHeight || inlineHeightChanged {
 		m.layout = m.generateLayout(m.width, m.height)
 		m.updateSize()
+	}
+
+	// Keep an open mode menu over the badge it opened from.
+	if m.dialog != nil {
+		if menu, ok := m.dialog.Dialog(dialog.ModeMenuID).(*dialog.ModeMenu); ok {
+			menu.SetAnchor(m.modeMenuAnchor())
+		}
 	}
 }
 
@@ -5308,6 +5370,20 @@ const (
 	codeModeBannerMsg     = "Back to coding. Tools that need permission ask first."
 )
 
+// modeBanner announces the mode the UI just landed in.
+func modeBanner(mode uiInputMode, perm permission.PermissionMode) tea.Cmd {
+	switch {
+	case mode == uiInputModePlan:
+		return util.CmdHandler(util.InfoMsg{Type: util.InfoTypePlan, Msg: planModeBannerMsg})
+	case perm == permission.PermissionModeSysadmin:
+		return util.CmdHandler(util.InfoMsg{Type: util.InfoTypeSysadmin, Msg: sysadminModeBannerMsg})
+	case perm == permission.PermissionModeYolo:
+		return util.CmdHandler(util.InfoMsg{Type: util.InfoTypeYolo, Msg: yoloModeBannerMsg})
+	default:
+		return util.CmdHandler(util.InfoMsg{Type: util.InfoTypeCode, Msg: codeModeBannerMsg})
+	}
+}
+
 func (m *UI) setInputMode(target uiInputMode) tea.Cmd {
 	agentID := config.AgentPlan
 	if target == uiInputModeCode {
@@ -5358,17 +5434,7 @@ func (m *UI) applyModeSwitch(msg modeSwitchedMsg) []tea.Cmd {
 	if msg.continueSessionID != "" && m.session != nil && m.session.ID == msg.continueSessionID {
 		cmds = append(cmds, m.sendMessageInternal("Implement the plan.", true))
 	}
-	switch {
-	case msg.mode == uiInputModePlan:
-		cmds = append(cmds, util.CmdHandler(util.InfoMsg{Type: util.InfoTypePlan, Msg: planModeBannerMsg}))
-	case msg.perm == permission.PermissionModeSysadmin:
-		cmds = append(cmds, util.CmdHandler(util.InfoMsg{Type: util.InfoTypeSysadmin, Msg: sysadminModeBannerMsg}))
-	case msg.perm == permission.PermissionModeYolo:
-		cmds = append(cmds, util.CmdHandler(util.InfoMsg{Type: util.InfoTypeYolo, Msg: yoloModeBannerMsg}))
-	default:
-		cmds = append(cmds, util.CmdHandler(util.InfoMsg{Type: util.InfoTypeCode, Msg: codeModeBannerMsg}))
-	}
-	return cmds
+	return append(cmds, modeBanner(msg.mode, msg.perm))
 }
 
 // modeSwitchedMsg reports that the async agent switch started by
@@ -6221,6 +6287,8 @@ func (m *UI) openDialog(id string) tea.Cmd {
 		if cmd := m.openHonchoDialog(); cmd != nil {
 			cmds = append(cmds, cmd)
 		}
+	case dialog.ModeMenuID:
+		m.openModeMenu(false)
 	default:
 		// Unknown dialog
 		break
